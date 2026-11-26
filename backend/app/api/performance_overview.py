@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required
 
@@ -37,11 +38,35 @@ def get_performance_overview():
     user = current_user()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
+    return jsonify(performance_overview_payload())
 
+
+def _task_date(task):
+    """The date a task counts towards: its deadline, else when it was completed, else when it was created."""
+    for value in (getattr(task, "deadline", None), getattr(task, "completed_date", None), getattr(task, "created_date", None)):
+        if value:
+            return value.date() if isinstance(value, datetime) else value
+    return None
+
+
+def performance_overview_payload(start=None, end=None):
+    """Company, department and individual task performance (the Director Dashboard figures).
+
+    start / end (dates, optional) keep only tasks whose deadline (or completion / creation date) falls
+    in that range, so a month or quarter can be appraised on its own. Shared by the dashboard and
+    the read-only HR integration feed (api/hr_integration.py).
+    """
     # Query all active records
     all_tasks = Task.query.filter(
         (Task.deleted == False) | (Task.deleted.is_(None))
     ).all()
+    if start or end:
+        def _in_range(t):
+            d = _task_date(t)
+            if d is None:
+                return False
+            return (start is None or d >= start) and (end is None or d <= end)
+        all_tasks = [t for t in all_tasks if _in_range(t)]
     all_departments = Department.query.filter(
         (Department.status == "active") | (Department.status.is_(None))
     ).all()
@@ -129,7 +154,7 @@ def get_performance_overview():
     # Average score across evaluated employees
     avg_score = round(sum(p["perf"]["score"] for p in all_perfs) / len(all_perfs)) if all_perfs else 0
 
-    return jsonify({
+    return {
         "company_perf": company_perf,
         "department_rankings": department_rankings,
         "employee_perfs": employee_perfs,
@@ -137,4 +162,4 @@ def get_performance_overview():
         "top_performers": top_performers,
         "needs_attention": needs_attention,
         "avg_score": avg_score,
-    })
+    }

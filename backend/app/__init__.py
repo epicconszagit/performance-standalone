@@ -117,6 +117,10 @@ def create_app(config_class=Config):
     from .api.executive_performance import executive_performance_bp
     app.register_blueprint(executive_performance_bp, url_prefix="/api")
 
+    # Read-only feed for the EPIC HR Management System (off until HR_INTEGRATION_API_KEY is set)
+    from .api.hr_integration import hr_integration_bp
+    app.register_blueprint(hr_integration_bp, url_prefix="/api")
+
     from .scheduler import init_scheduler
     init_scheduler(app)
 

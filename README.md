@@ -59,6 +59,19 @@ The backend can serve the built frontend itself — build with `npm run build` i
 - Leave `FLASK_DEBUG` unset in production — it must only be set by `run.py`'s own dev path. This is also what makes the scheduler start correctly under gunicorn instead of assuming Werkzeug's dev reloader is present.
 - `backend/uploads/` is local disk — most hosts wipe it on redeploy, so it needs a persistent volume (or, longer-term, migrating `backend/app/api/uploads.py` to S3-compatible storage) or every uploaded file disappears on the next deploy.
 
+## Link to the EPIC HR Management System
+
+The HR system reads the Director Dashboard figures and the Executive Department Tracker through a
+read-only feed (`backend/app/api/hr_integration.py`): `GET /api/integration/hr/performance?start=&end=`
+and `GET /api/integration/hr/budget`. It is off until the backend `.env` has a long random key:
+
+```
+HR_INTEGRATION_API_KEY=<at least 24 characters, the same value as PERFORMANCE_PORTAL_API_KEY in the HR system>
+```
+
+Restart the backend after setting it. The HR system sends the key in the `X-Integration-Key` header. The
+feed cannot change any data and sends only names, work emails, positions, departments and the figures.
+
 ## Manual frontend setup
 
 ```bash

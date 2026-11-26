@@ -87,6 +87,14 @@ def get_executive_department_performance():
             "error": "Access Denied: This strategic department revenue and budget tracker is restricted exclusively to the Super Administrator and Chief Executive Officer."
         }), 403
 
+    return jsonify(department_performance_payload())
+
+
+def department_performance_payload():
+    """Everything the Executive Department Tracker shows (budgets, spending, revenue, tasks, DPCI).
+
+    Shared by the tracker page above and the read-only HR integration feed (api/hr_integration.py).
+    """
     company_budget_rec = _get_active_company_budget()
     overall_company_budget = float(company_budget_rec.total_budget or 0.0) if company_budget_rec else 0.0
     master_currency = (company_budget_rec.currency if company_budget_rec and company_budget_rec.currency else "USD")
@@ -393,7 +401,7 @@ def get_executive_department_performance():
         "updated_date": company_budget_rec.updated_date.isoformat() if (company_budget_rec and company_budget_rec.updated_date) else None,
     }
 
-    return jsonify({
+    return {
         "company_budget": company_budget_dict,
         "summary": {
             # Master Budget & Extraction Totals
@@ -421,7 +429,7 @@ def get_executive_department_performance():
             "highest_spending_dept": highest_spender,
         },
         "departments": department_metrics,
-    })
+    }
 
 
 @executive_performance_bp.route("/executive/company-budget", methods=["GET", "POST", "PUT", "PATCH"])
