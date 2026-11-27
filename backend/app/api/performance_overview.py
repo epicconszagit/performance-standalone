@@ -41,19 +41,25 @@ def get_performance_overview():
     return jsonify(performance_overview_payload())
 
 
-def _task_date(task):
-    """The date a task counts towards: its deadline, else when it was completed, else when it was created."""
-    for value in (getattr(task, "deadline", None), getattr(task, "completed_date", None), getattr(task, "created_date", None)):
+def _task_dates(task):
+    """When a task was assigned, when it is due and when it was completed (whichever are known)."""
+    out = []
+    for value in (getattr(task, "created_date", None), getattr(task, "deadline", None), getattr(task, "completed_date", None)):
         if value:
-            return value.date() if isinstance(value, datetime) else value
-    return None
+            out.append(value.date() if isinstance(value, datetime) else value)
+    return out
+
+
+def _person_ids(emp):
+    """Tasks can be assigned to a person's employee record or to their user account (as on "My Tasks")."""
+    return {i for i in (emp.id, getattr(emp, "user_id", None)) if i}
 
 
 def performance_overview_payload(start=None, end=None):
     """Company, department and individual task performance (the Director Dashboard figures).
 
-    start / end (dates, optional) keep only tasks whose deadline (or completion / creation date) falls
-    in that range, so a month or quarter can be appraised on its own. Shared by the dashboard and
+    start / end (dates, optional) keep only tasks assigned, due or completed in that range, so a month or
+    quarter can be appraised on its own. Shared by the dashboard and
     the read-only HR integration feed (api/hr_integration.py).
     """
     # Query all active records
@@ -62,10 +68,7 @@ def performance_overview_payload(start=None, end=None):
     ).all()
     if start or end:
         def _in_range(t):
-            d = _task_date(t)
-            if d is None:
-                return False
-            return (start is None or d >= start) and (end is None or d <= end)
+            return any((start is None or d >= start) and (end is None or d <= end) for d in _task_dates(t))
         all_tasks = [t for t in all_tasks if _in_range(t)]
     all_departments = Department.query.filter(
         (Department.status == "active") | (Department.status.is_(None))
@@ -104,7 +107,7 @@ def performance_overview_payload(start=None, end=None):
             e for e in active_eval_employees
             if dept.id in emp_dept_map.get(e.id, set()) or (dept.manager_id and dept.manager_id == e.id)
         ]
-        dept_emp_id_set = {e.id for e in dept_emps}
+        dept_emp_id_set = set().union(*[_person_ids(e) for e in dept_emps]) if dept_emps else set()
 
         dept_tasks = [
             t for t in all_tasks
@@ -127,7 +130,7 @@ def performance_overview_payload(start=None, end=None):
     for emp in active_eval_employees:
         emp_tasks = [
             t for t in all_tasks
-            if emp.id in task_assignees.get(t.id, [])
+            if _person_ids(emp) & set(task_assignees.get(t.id, []))
         ]
         emp_perf = calculate_weighted_performance(emp_tasks)
         employee_perfs[emp.id] = emp_perf
