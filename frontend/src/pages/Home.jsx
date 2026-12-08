@@ -4,17 +4,21 @@ import {
   CheckSquare, Clock, AlertTriangle, TrendingUp, CalendarDays,
   Megaphone, ArrowRight, Users, Building2, Award, Cake, User
 } from "lucide-react";
-import { Task, Employee, Department, Announcement } from "@/api/entities";
+import { Task, Employee, Department, Announcement, TaskTargets } from "@/api/entities";
 import StatCard from "@/components/StatCard";
 import { StatusBadge } from "@/components/Badges";
 import {
   isOverdue,
   calculatePerformance,
+  filterTasksByPeriod,
   formatDate,
   formatDateTime,
   daysUntil,
   getClassificationColor,
   getTaskScope,
+  isAdministratorRole,
+  isExecutiveSuperAdminOrCEO,
+  DEFAULT_MONTHLY_TASK_TARGET,
 } from "@/lib/performance";
 import { checkDeadlineReminders } from "@/lib/deadlineReminders";
 import { getUpcomingBirthdays } from "@/lib/birthdayReminders";
@@ -27,25 +31,32 @@ export default function Home() {
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
+  const [targetConfig, setTargetConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [dashboardScope, setDashboardScope] = useState("mine");
 
-  const isAdmin = ["Super Administrator", "Administrator", "Director of Operations"].includes(role);
+  const isAdmin =
+    ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"].includes(role) ||
+    isExecutiveSuperAdminOrCEO(user, employee, role);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const allTasks = ((await Task.list("-created_date", 300)) || []).filter((t) => !t.deleted);
-        const allEmps = await Employee.list("-created_date", 200);
-        const allDepts = await Department.list("-created_date", 100);
-        const anns = await Announcement.list("-created_date", 5);
+        const [allTasks, allEmps, allDepts, anns, targets] = await Promise.all([
+          Task.list("-created_date", 300).catch(() => []),
+          Employee.list("-created_date", 200).catch(() => []),
+          Department.list("-created_date", 100).catch(() => []),
+          Announcement.list("-created_date", 5).catch(() => []),
+          TaskTargets.get().catch(() => null),
+        ]);
 
         if (!mounted) return;
-        setTasks(allTasks || []);
+        setTasks((allTasks || []).filter((t) => !t.deleted));
         setEmployees(allEmps || []);
         setDepartments(allDepts || []);
         setAnnouncements(anns || []);
+        setTargetConfig(targets);
       } catch (e) {
       } finally {
         if (mounted) setLoading(false);
@@ -75,7 +86,39 @@ export default function Home() {
       ? deptTasks
       : companyTasks;
 
+  const defaultMonthlyTarget = targetConfig?.default_monthly_target || DEFAULT_MONTHLY_TASK_TARGET;
+  const evalEmps = employees.filter((e) => e.status === "active" && !isAdministratorRole(e));
+  const resolveEmpTarget = (empObj) => {
+    if (!empObj) return defaultMonthlyTarget;
+    const match = (targetConfig?.employees || []).find((e) => e.id === empObj.id);
+    if (match?.effective_target) return match.effective_target;
+    if (empObj.monthly_task_target) return empObj.monthly_task_target;
+    const deptMatch = departments.find((d) => d.id === empObj.department_id);
+    if (deptMatch?.monthly_task_target) return deptMatch.monthly_task_target;
+    return defaultMonthlyTarget;
+  };
+
+  let monthlyTargetForScope = defaultMonthlyTarget;
+  if (dashboardScope === "mine" && employee) {
+    monthlyTargetForScope = resolveEmpTarget(employee);
+  } else if (dashboardScope === "department" && employee) {
+    const empDeptIds = [
+      employee.department_id,
+      ...(Array.isArray(employee.department_ids) ? employee.department_ids : []),
+    ].filter(Boolean);
+    const deptEval = evalEmps.filter(
+      (e) =>
+        (e.department_id && empDeptIds.includes(e.department_id)) ||
+        (Array.isArray(e.department_ids) && e.department_ids.some((id) => empDeptIds.includes(id)))
+    );
+    monthlyTargetForScope = deptEval.length > 0 ? deptEval.reduce((s, e) => s + resolveEmpTarget(e), 0) : defaultMonthlyTarget;
+  } else if (dashboardScope === "company") {
+    monthlyTargetForScope = evalEmps.length > 0 ? evalEmps.reduce((s, e) => s + resolveEmpTarget(e), 0) : defaultMonthlyTarget;
+  }
+
+  const monthScopedTasks = filterTasksByPeriod(scopedTasks, "monthly");
   const perf = calculatePerformance(scopedTasks);
+  const monthlyPerf = calculatePerformance(monthScopedTasks, monthlyTargetForScope);
   const pending = scopedTasks.filter((t) => t.status === "Pending" || t.status === "In Progress");
   const overdue = scopedTasks.filter((t) => isOverdue(t));
   const completed = scopedTasks.filter((t) => t.status === "Completed");
@@ -357,24 +400,26 @@ export default function Home() {
                 <circle cx="60" cy="60" r="52" fill="none" stroke="#f1f5f9" strokeWidth="10" />
                 <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor"
                   className={cn(
-                    perf.score >= 80 ? "text-emerald-500" :
-                      perf.score >= 70 ? "text-blue-500" :
-                        perf.score >= 60 ? "text-amber-500" : "text-red-500"
+                    monthlyPerf.score >= 80 ? "text-emerald-500" :
+                      monthlyPerf.score >= 70 ? "text-blue-500" :
+                        monthlyPerf.score >= 60 ? "text-amber-500" : "text-red-500"
                   )}
                   strokeWidth="10" strokeLinecap="round"
                   strokeDasharray={`${2 * Math.PI * 52}`}
-                  strokeDashoffset={`${2 * Math.PI * 52 * (1 - perf.score / 100)}`}
+                  strokeDashoffset={`${2 * Math.PI * 52 * (1 - monthlyPerf.score / 100)}`}
                 />
               </svg>
               <div className="absolute text-center">
-                <p className="text-3xl font-bold text-slate-900">{perf.score}</p>
+                <p className="text-3xl font-bold text-slate-900">{monthlyPerf.score}</p>
                 <p className="text-[10px] text-slate-400 uppercase">out of 100</p>
               </div>
             </div>
-            <span className={cn("inline-block mt-3 px-3 py-1 rounded-full text-xs font-semibold border", getClassificationColor(perf.classification))}>
-              {perf.classification}
+            <span className={cn("inline-block mt-3 px-3 py-1 rounded-full text-xs font-semibold border", getClassificationColor(monthlyPerf.classification))}>
+              {monthlyPerf.classification}
             </span>
-            <p className="text-xs text-slate-400 mt-2">Productivity: {perf.productivity}%</p>
+            <p className="text-xs text-slate-500 mt-2">
+              This Month: {monthlyPerf.completed} / {monthlyTargetForScope} target tasks ({monthlyPerf.targetAchievementPct}%)
+            </p>
           </div>
         </div>
 

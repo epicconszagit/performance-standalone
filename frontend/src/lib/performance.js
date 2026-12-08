@@ -28,7 +28,53 @@ export function getTaskWeight(task) {
   return PRIORITY_WEIGHTS[task?.priority] || 2;
 }
 
-export function calculatePerformance(tasks) {
+export const DEFAULT_MONTHLY_TASK_TARGET = 6;
+
+export function filterTasksByPeriod(tasks, period = "monthly", monthStr = null) {
+  const list = (tasks || []).filter((t) => !t.deleted);
+  const p = (period || "monthly").toLowerCase();
+  if (p === "all" || p === "all_time" || p === "all-time") return list;
+
+  const now = new Date();
+  let start;
+  let end;
+
+  if (p === "annual" || p === "yearly" || p === "year") {
+    start = new Date(now.getFullYear(), 0, 1);
+    end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+  } else if (p === "quarterly" || p === "quarter") {
+    const q = Math.floor(now.getMonth() / 3);
+    start = new Date(now.getFullYear(), q * 3, 1);
+    end = new Date(now.getFullYear(), q * 3 + 3, 0, 23, 59, 59, 999);
+  } else {
+    let year = now.getFullYear();
+    let month = now.getMonth();
+    if (monthStr) {
+      const parts = String(monthStr).split("-");
+      if (parts.length === 2) {
+        const py = parseInt(parts[0], 10);
+        const pm = parseInt(parts[1], 10) - 1;
+        if (!isNaN(py) && !isNaN(pm) && pm >= 0 && pm <= 11) {
+          year = py;
+          month = pm;
+        }
+      }
+    }
+    start = new Date(year, month, 1);
+    end = new Date(year, month + 1, 0, 23, 59, 59, 999);
+  }
+
+  return list.filter((t) => {
+    const dates = [t.created_date, t.deadline, t.completed_date].filter(Boolean);
+    if (dates.length === 0) return false;
+    return dates.some((d) => {
+      const dt = new Date(typeof d === "string" && !d.includes("T") ? `${d}T12:00:00` : d);
+      return !isNaN(dt.getTime()) && dt >= start && dt <= end;
+    });
+  });
+}
+
+export function calculatePerformance(tasks, targetTasks = null) {
   const validTasks = (tasks || []).filter((t) => !t.deleted);
   const assigned = validTasks.length;
   const assignedWeight = validTasks.reduce((sum, t) => sum + getTaskWeight(t), 0);
@@ -56,14 +102,43 @@ export function calculatePerformance(tasks) {
 
   const archived = validTasks.filter((t) => t.status === "Archived" || t.archived).length;
 
-  const productivity = assignedWeight > 0 ? Math.round((completedWeight / assignedWeight) * 100) : 0;
-  const onTimeRate = completedWeight > 0 ? Math.round((onTimeWeight / completedWeight) * 100) : 0;
+  const onTimeRatio = completedWeight > 0 ? onTimeWeight / completedWeight : 0;
+  const onTimeRate = Math.round(onTimeRatio * 100);
+  const assignedCompletionRatio = assignedWeight > 0 ? completedWeight / assignedWeight : 0;
 
-  // Weighted Score Formula:
-  // 50% weighted completion + 30% weighted on-time rate + 20% productivity
-  const completionScore = assignedWeight > 0 ? (completedWeight / assignedWeight) * 50 : 0;
-  const onTimeScore = completedWeight > 0 ? (onTimeWeight / completedWeight) * 30 : 0;
-  const productivityScore = Math.min(productivity, 100) * 0.2;
+  const parsedTarget =
+    targetTasks !== null && targetTasks !== undefined && Number(targetTasks) > 0
+      ? Math.round(Number(targetTasks))
+      : 0;
+
+  let completionScore = 0;
+  let onTimeScore = 0;
+  let productivityScore = 0;
+  let targetAchievementPct = 0;
+  let productivity = 0;
+
+  if (parsedTarget > 0) {
+    const targetRatio = Math.min(1, completed / parsedTarget);
+    const assignedVsTargetRatio = Math.min(1, assigned / parsedTarget);
+    targetAchievementPct = Math.round((completed / parsedTarget) * 100);
+    productivity = Math.min(100, targetAchievementPct);
+
+    // Target-Benchmarked Score Formula (100 Marks):
+    // 50 marks: Target Achievement (completed tasks vs target)
+    // 30 marks: On-Time Delivery (on-time rate scaled against target)
+    // 20 marks: Assigned Workload Completion (weighted completion scaled against target)
+    completionScore = targetRatio * 50;
+    onTimeScore = onTimeRatio * targetRatio * 30;
+    productivityScore = assignedCompletionRatio * assignedVsTargetRatio * 20;
+  } else {
+    targetAchievementPct = assignedWeight > 0 ? Math.round(assignedCompletionRatio * 100) : 0;
+    productivity = targetAchievementPct;
+
+    completionScore = assignedCompletionRatio * 50;
+    onTimeScore = onTimeRatio * 30;
+    productivityScore = Math.min(productivity, 100) * 0.2;
+  }
+
   const score = Math.max(0, Math.min(100, Math.round(completionScore + onTimeScore + productivityScore)));
 
   const classification =
@@ -85,9 +160,14 @@ export function calculatePerformance(tasks) {
     overdue,
     overdueWeight,
     archived,
+    targetTasks: parsedTarget,
+    target_tasks: parsedTarget,
+    targetAchievementPct,
+    target_achievement_pct: targetAchievementPct,
     productivity,
     onTimeRate,
     completionScore: Math.round(completionScore * 10) / 10,
+    targetScore: Math.round(completionScore * 10) / 10,
     onTimeScore: Math.round(onTimeScore * 10) / 10,
     productivityScore: Math.round(productivityScore * 10) / 10,
     score,

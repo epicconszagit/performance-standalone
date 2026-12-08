@@ -69,8 +69,8 @@ export function exportPerformancePDF({ employee, perf, period, label }) {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.text("/ 100", left + 8, y + 21);
-  doc.text("Overall Score", left + 32, y + 11);
-  doc.text(`Productivity: ${perf.productivity}%`, left + 32, y + 17);
+  doc.text("Overall Marks", left + 32, y + 11);
+  doc.text(`Target Achievement: ${perf.targetAchievementPct ?? perf.productivity}%`, left + 32, y + 17);
   doc.text(`On-Time Rate: ${perf.onTimeRate}%`, left + 32, y + 23);
   y += 34;
 
@@ -81,13 +81,15 @@ export function exportPerformancePDF({ employee, perf, period, label }) {
   doc.setDrawColor(226, 232, 240);
   doc.setFontSize(9);
   const metrics = [
+    ["Task Target", perf.targetTasks || "—"],
     ["Tasks Assigned", perf.assigned],
     ["Tasks Completed", perf.completed],
+    ["Target Achievement", `${perf.targetAchievementPct ?? perf.productivity}%`],
     ["Completed On Time", perf.onTime],
     ["Completed Late", perf.late],
     ["Pending / In Progress", perf.pending],
     ["Overdue", perf.overdue],
-    ["Archived", perf.archived],
+    ["Archived", perf.archived ?? 0],
   ];
   doc.line(left, y - 1, 196, y - 1);
   doc.setFont("helvetica", "normal");

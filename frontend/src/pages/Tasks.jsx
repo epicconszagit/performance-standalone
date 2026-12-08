@@ -4,14 +4,15 @@ import {
   CheckSquare, Plus, Pencil, Trash2, X, Search, Archive, Clock,
   AlertTriangle, CheckCircle2, ArchiveRestore, LayoutGrid, List,
   Eye, FileText, Send, Check, XCircle, Paperclip, ListTodo,
-  PlayCircle, AlertCircle, MessageSquare, Building2, User, Users
+  PlayCircle, AlertCircle, MessageSquare, Building2, User, Users, Target
 } from "lucide-react";
-import { Task, Employee, Department, TaskFeedback } from "@/api/entities";
+import { Task, Employee, Department, TaskFeedback, TaskTargets } from "@/api/entities";
 import { SendEmail, UploadFile } from "@/api/integrations";
 import KanbanBoard from "@/components/tasks/KanbanBoard";
 import SubmitReportDialog from "@/components/tasks/SubmitReportDialog";
 import TaskFeedbackDialog from "@/components/tasks/TaskFeedbackDialog";
 import TaskDetailsDialog from "@/components/tasks/TaskDetailsDialog";
+import TaskTargetModal from "@/components/tasks/TaskTargetModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,6 +35,9 @@ import {
   canEditTask,
   canDeleteTask,
   canApproveTask,
+  calculatePerformance,
+  filterTasksByPeriod,
+  DEFAULT_MONTHLY_TASK_TARGET,
 } from "@/lib/performance";
 import { useToast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
@@ -71,6 +75,8 @@ export default function Tasks() {
   const [assigneeDeptFilter, setAssigneeDeptFilter] = useState("all");
   const [feedbackCounts, setFeedbackCounts] = useState({});
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+  const [targetConfig, setTargetConfig] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [form, setForm] = useState({
     title: "", description: "", assigned_to_ids: [],
@@ -113,11 +119,12 @@ export default function Tasks() {
 
   const loadData = async () => {
     try {
-      const [allTasks, emps, depts, feedbacks] = await Promise.all([
+      const [allTasks, emps, depts, feedbacks, targets] = await Promise.all([
         Task.list("-created_date", 300),
         Employee.list("-created_date", 300),
         Department.list("-created_date", 100),
         TaskFeedback.list("-created_date", 1000).catch(() => []),
+        TaskTargets.get().catch(() => null),
       ]);
       const myTasks = allTasks || [];
       const activeTasks = myTasks.filter((t) => !t.deleted);
@@ -125,6 +132,7 @@ export default function Tasks() {
       setTrashedTasks(myTasks.filter((t) => t.deleted));
       setEmployees(emps || []);
       setDepartments(depts || []);
+      setTargetConfig(targets);
 
       const counts = {};
       (feedbacks || []).forEach((f) => {
@@ -172,6 +180,7 @@ export default function Tasks() {
 
   // Handle prefilling if redirected from To-Do list ("Convert to Official Task")
   useEffect(() => {
+    if (loading) return;
     const convertTitle = searchParams.get("convert_title");
     const convertDesc = searchParams.get("convert_desc");
     const assignTo = searchParams.get("assign_to");
@@ -194,7 +203,7 @@ export default function Tasks() {
       });
       setSearchParams({}, { replace: true });
     }
-  }, [searchParams]);
+  }, [searchParams, loading]);
 
   const markTasksSeen = async (myTasks, emps) => {
     if (!employee) return;
@@ -447,13 +456,17 @@ export default function Tasks() {
     }
     if (task.status !== "Submitted") return;
     const today = new Date().toISOString().split("T")[0];
+    const submittedOrNow = task.submitted_date ? new Date(task.submitted_date) : new Date();
+    const completedOnTime = task.deadline
+      ? submittedOrNow <= new Date(task.deadline)
+      : true;
     try {
       const approverId = employee?.id || performer?.id || user?.id;
       const approverName = employee?.full_name || performer?.name || user?.full_name || "Administrator";
       await Task.update(task.id, {
         status: "Completed",
         completed_date: today,
-        completed_on_time: task.deadline ? new Date(task.deadline) >= new Date(today) : true,
+        completed_on_time: completedOnTime,
         approved_by_id: approverId,
         approved_by_name: approverName,
         approved_date: new Date().toISOString(),
@@ -657,21 +670,131 @@ export default function Tasks() {
     .map((id) => employees.find((e) => e.id === id)?.full_name)
     .filter(Boolean);
 
+  const defaultMonthlyTarget = targetConfig?.default_monthly_target || DEFAULT_MONTHLY_TASK_TARGET;
+  const evalEmployees = employees.filter((e) => e.status === "active" && !isAdministrator(e));
+  const getEmpMonthlyTarget = (empObj) => {
+    if (!empObj) return defaultMonthlyTarget;
+    const match = (targetConfig?.employees || []).find((e) => e.id === empObj.id);
+    if (match?.effective_target) return match.effective_target;
+    if (empObj.monthly_task_target) return empObj.monthly_task_target;
+    const deptMatch = departments.find((d) => d.id === empObj.department_id);
+    if (deptMatch?.monthly_task_target) return deptMatch.monthly_task_target;
+    return defaultMonthlyTarget;
+  };
+
+  // Current month target calculation for active scope
+  const currentMonthScopedTasks = filterTasksByPeriod(
+    scopeFilteredTasks.filter((t) => !t.deleted),
+    "monthly"
+  );
+  let activeScopeMonthlyTarget = defaultMonthlyTarget;
+  if (scopeFilter === "mine" && employee) {
+    activeScopeMonthlyTarget = getEmpMonthlyTarget(employee);
+  } else if (scopeFilter === "department" && employee) {
+    const empDeptIds = [
+      employee.department_id,
+      ...(Array.isArray(employee.department_ids) ? employee.department_ids : []),
+    ].filter(Boolean);
+    const deptEvalEmps = evalEmployees.filter(
+      (e) =>
+        (e.department_id && empDeptIds.includes(e.department_id)) ||
+        (Array.isArray(e.department_ids) && e.department_ids.some((id) => empDeptIds.includes(id)))
+    );
+    activeScopeMonthlyTarget =
+      deptEvalEmps.length > 0
+        ? deptEvalEmps.reduce((sum, e) => sum + getEmpMonthlyTarget(e), 0)
+        : defaultMonthlyTarget;
+  } else if (scopeFilter === "all") {
+    activeScopeMonthlyTarget =
+      evalEmployees.length > 0
+        ? evalEmployees.reduce((sum, e) => sum + getEmpMonthlyTarget(e), 0)
+        : defaultMonthlyTarget;
+  }
+  const currentMonthPerf = calculatePerformance(currentMonthScopedTasks, activeScopeMonthlyTarget);
+  const currentMonthLabel = new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
+  // Local datetime string for min attribute on new tasks
+  const nowLocal = new Date();
+  const localMinDateTime = new Date(nowLocal.getTime() - nowLocal.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+  const localMinDate = localMinDateTime.slice(0, 10);
+
   if (loading) {
     return <div className="flex items-center justify-center h-96"><div className="w-8 h-8 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" /></div>;
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-20">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-heading font-bold text-slate-900">Tasks</h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">View, track, and manage all assigned tasks across the organization</p>
         </div>
-        <Button onClick={openCreate} className="bg-slate-800 hover:bg-slate-900 w-full sm:w-auto shadow-xs">
-          <Plus className="w-4 h-4 mr-1" /> New Task
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <Button
+              variant="outline"
+              onClick={() => setTargetModalOpen(true)}
+              className="w-full sm:w-auto"
+            >
+              <Target className="w-4 h-4 mr-1.5" /> Set Task Targets ({defaultMonthlyTarget}/mo)
+            </Button>
+          )}
+          <Button onClick={() => openCreate()} className="bg-slate-800 hover:bg-slate-900 w-full sm:w-auto shadow-xs">
+            <Plus className="w-4 h-4 mr-1" /> New Task
+          </Button>
+        </div>
       </div>
+
+      {/* Monthly Target Progress Bar */}
+      {!isTrashView && scopeFilter !== "other" && (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Target className="w-4 h-4 text-slate-600" />
+              <span className="text-sm font-semibold text-slate-900">
+                {currentMonthLabel} Target Progress
+              </span>
+              <span className="text-xs text-slate-500">
+                ({scopeFilter === "mine" ? "My Target" : scopeFilter === "department" ? "Department Target" : "Company Target"})
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Completed <strong className="text-slate-900">{currentMonthPerf.completed}</strong> of{" "}
+              <strong className="text-slate-900">{activeScopeMonthlyTarget}</strong> target tasks this month ({currentMonthPerf.targetAchievementPct}%) •{" "}
+              {currentMonthPerf.assigned} assigned this month
+            </p>
+          </div>
+          <div className="flex items-center gap-4 min-w-[240px]">
+            <div className="flex-1">
+              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    currentMonthPerf.targetAchievementPct >= 100
+                      ? "bg-emerald-600"
+                      : currentMonthPerf.targetAchievementPct >= 60
+                      ? "bg-slate-800"
+                      : "bg-amber-500"
+                  )}
+                  style={{ width: `${Math.min(100, currentMonthPerf.targetAchievementPct)}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[11px] text-slate-500 mt-1">
+                <span>Marks vs Target</span>
+                <span className="font-semibold text-slate-900">{currentMonthPerf.score} / 100</span>
+              </div>
+            </div>
+            <Link
+              to="/performance"
+              className="text-xs font-medium text-slate-700 hover:text-slate-900 underline shrink-0"
+            >
+              Details
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Scope Selector: All / My Tasks / Department / Other Departments */}
       <div className="bg-slate-100/90 p-1 rounded-xl flex items-center gap-1 border border-slate-200 overflow-x-auto no-scrollbar w-full sm:w-auto">
@@ -1196,7 +1319,7 @@ export default function Tasks() {
                   <Label>Deadline</Label>
                   <Input
                     type="datetime-local"
-                    min={new Date().toISOString().slice(0, 16)}
+                    min={editing ? undefined : localMinDateTime}
                     value={form.deadline}
                     onChange={(e) => setForm({ ...form, deadline: e.target.value })}
                   />
@@ -1205,7 +1328,7 @@ export default function Tasks() {
                   <Label>Expected Completion Date</Label>
                   <Input
                     type="date"
-                    min={new Date().toISOString().split("T")[0]}
+                    min={editing ? undefined : localMinDate}
                     value={form.expected_completion_date}
                     onChange={(e) => setForm({ ...form, expected_completion_date: e.target.value })}
                   />
@@ -1345,6 +1468,12 @@ export default function Tasks() {
           isSecretary={isSecretary}
         />
       )}
+      {/* Task Target Settings Modal */}
+      <TaskTargetModal
+        open={targetModalOpen}
+        onOpenChange={setTargetModalOpen}
+        onSaved={() => loadData()}
+      />
     </div>
   );
 }

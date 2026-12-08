@@ -170,7 +170,7 @@ export default function Meetings() {
   const [minutesSearch, setMinutesSearch] = useState("");
 
   const isSecretary = role === "Secretary";
-  const isAdmin = ["Super Administrator", "Administrator", "Director of Operations"].includes(role);
+  const isAdmin = ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"].includes(role);
   const canAdminister = isSecretary || isAdmin;
 
   const canEditMeeting = (m) => {

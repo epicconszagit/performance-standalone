@@ -75,6 +75,20 @@ def _get_active_company_budget():
         return None
 
 
+def _recalculate_department_financials(dept_id):
+    """Recalculate Department.revenue_generated and Department.actual_spend strictly from ledger records."""
+    dept = Department.query.get(dept_id)
+    if not dept:
+        return
+    records = DepartmentFinancialRecord.query.filter_by(department_id=dept_id).all()
+    dept.revenue_generated = round(
+        sum(float(r.amount or 0.0) for r in records if r.record_type == "revenue"), 2
+    )
+    dept.actual_spend = round(
+        sum(float(r.amount or 0.0) for r in records if r.record_type == "expense"), 2
+    )
+
+
 @executive_performance_bp.route("/executive/department-performance", methods=["GET"])
 @jwt_required()
 def get_executive_department_performance():
@@ -175,9 +189,10 @@ def department_performance_payload():
             for k, v in sorted(expense_categories_map.items(), key=lambda item: item[1], reverse=True)
         ]
 
-        # Fallback to direct fields if no ledger entries exist yet
-        total_revenue = round(logged_revenue if logged_revenue > 0 else float(getattr(dept, "revenue_generated", 0.0) or 0.0), 2)
-        total_expenses = round(logged_expenses if logged_expenses > 0 else float(getattr(dept, "actual_spend", 0.0) or 0.0), 2)
+        # Fallback to direct fields only when no ledger entries exist at all for this department
+        has_ledger = len(dept_records) > 0
+        total_revenue = round(logged_revenue if has_ledger else float(getattr(dept, "revenue_generated", 0.0) or 0.0), 2)
+        total_expenses = round(logged_expenses if has_ledger else float(getattr(dept, "actual_spend", 0.0) or 0.0), 2)
 
         # Departmental Budget extracted from Overall Company Budget
         allocated_budget = round(float(getattr(dept, "allocated_budget", 0.0) or 0.0), 2)
@@ -355,7 +370,7 @@ def department_performance_payload():
     total_target_all = round(sum(d["annual_budget_target"] for d in department_metrics), 2)
 
     # If no overall company budget record is explicitly saved yet, default to sum of allocated department budgets
-    if overall_company_budget <= 0 and total_allocated_all > 0:
+    if not company_budget_rec and overall_company_budget <= 0 and total_allocated_all > 0:
         overall_company_budget = total_allocated_all
         for d in department_metrics:
             d["share_of_company_budget_pct"] = round(
@@ -461,9 +476,12 @@ def manage_company_budget():
 
     data = request.get_json(silent=True) or {}
     try:
-        total_budget = max(0.0, float(data.get("total_budget") or 0.0))
+        raw_total = float(data.get("total_budget"))
     except (ValueError, TypeError):
         return jsonify({"error": "Please provide a valid numeric overall budget amount."}), 400
+    if raw_total < 0:
+        return jsonify({"error": "Overall company budget cannot be negative."}), 400
+    total_budget = round(raw_total, 2)
 
     fiscal_year = (data.get("fiscal_year") or "2026").strip()
     title = (data.get("title") or f"FY {fiscal_year} Master Corporate Budget").strip()
@@ -570,14 +588,20 @@ def extract_departmental_budgets():
     performer_name = getattr(user, "full_name", "") or getattr(user, "email", "CEO / Executive")
 
     # Optionally update overall company budget if passed alongside extraction
-    if "overall_budget" in data and data["overall_budget"] is not None:
+    raw_overall = data.get("overall_budget")
+    if raw_overall is None:
+        raw_overall = data.get("total_company_budget")
+    if raw_overall is not None and raw_overall != "":
         try:
-            new_overall = max(0.0, float(data["overall_budget"]))
+            new_overall = float(raw_overall)
+            if new_overall < 0:
+                return jsonify({"error": "Overall company budget cannot be negative."}), 400
+            new_overall = round(new_overall, 2)
             rec = _get_active_company_budget()
             if not rec:
                 rec = CompanyBudget(
-                    fiscal_year="2026",
-                    title="FY 2026 Master Corporate Budget",
+                    fiscal_year=str(datetime.utcnow().year),
+                    title=f"FY {datetime.utcnow().year} Master Corporate Budget",
                     total_budget=new_overall,
                     currency="USD",
                     updated_by_id=user.id,
@@ -589,7 +613,7 @@ def extract_departmental_budgets():
                 rec.updated_by_id = user.id
                 rec.updated_by_name = performer_name
         except (ValueError, TypeError):
-            pass
+            return jsonify({"error": "Please provide a valid numeric overall budget amount."}), 400
 
     updated_depts = []
     total_extracted = 0.0
@@ -662,9 +686,15 @@ def update_department_budget(dept_id):
     data = request.get_json(silent=True) or {}
     try:
         if "allocated_budget" in data and data["allocated_budget"] is not None:
-            dept.allocated_budget = max(0.0, round(float(data.get("allocated_budget") or 0.0), 2))
+            val = float(data.get("allocated_budget"))
+            if val < 0:
+                return jsonify({"error": "Department budget cannot be negative."}), 400
+            dept.allocated_budget = round(val, 2)
         if "annual_budget_target" in data and data["annual_budget_target"] is not None:
-            dept.annual_budget_target = max(0.0, round(float(data.get("annual_budget_target") or 0.0), 2))
+            val = float(data.get("annual_budget_target"))
+            if val < 0:
+                return jsonify({"error": "Annual budget target cannot be negative."}), 400
+            dept.annual_budget_target = round(val, 2)
         db.session.commit()
 
         performer_name = getattr(user, "full_name", "") or getattr(user, "email", "Executive")
@@ -697,7 +727,10 @@ def list_financial_records():
 
     dept_id = request.args.get("department_id")
     record_type = request.args.get("record_type")
-    limit = min(200, max(1, int(request.args.get("limit", 100))))
+    try:
+        limit = min(500, max(1, int(request.args.get("limit", 250))))
+    except (ValueError, TypeError):
+        limit = 250
 
     query = DepartmentFinancialRecord.query
     if dept_id:
@@ -705,7 +738,10 @@ def list_financial_records():
     if record_type in ("revenue", "expense"):
         query = query.filter_by(record_type=record_type)
 
-    records = query.order_by(DepartmentFinancialRecord.created_date.desc()).limit(limit).all()
+    records = query.order_by(
+        DepartmentFinancialRecord.transaction_date.desc(),
+        DepartmentFinancialRecord.created_date.desc(),
+    ).limit(limit).all()
 
     # Attach department names
     departments = {d.id: d.name for d in Department.query.all()}
@@ -757,7 +793,7 @@ def create_financial_record():
     record = DepartmentFinancialRecord(
         department_id=dept.id,
         record_type=record_type,
-        amount=amount,
+        amount=round(amount, 2),
         currency="USD",
         title=title,
         category=category,
@@ -767,15 +803,10 @@ def create_financial_record():
         recorded_by_name=performer_name,
     )
     db.session.add(record)
+    db.session.flush()
 
-    # Automatically keep aggregate fields in sync on Department
-    if record_type == "revenue":
-        current_rev = float(getattr(dept, "revenue_generated", 0.0) or 0.0)
-        dept.revenue_generated = round(current_rev + amount, 2)
-    else:
-        current_spend = float(getattr(dept, "actual_spend", 0.0) or 0.0)
-        dept.actual_spend = round(current_spend + amount, 2)
-
+    # Keep aggregate fields strictly in sync with all recorded ledger entries
+    _recalculate_department_financials(dept.id)
     db.session.commit()
 
     # Log to Audit
@@ -799,6 +830,84 @@ def create_financial_record():
     return jsonify({"message": f"{record_type.capitalize()} entry recorded successfully.", "record": res}), 201
 
 
+@executive_performance_bp.route("/executive/financial-records/<record_id>", methods=["PATCH", "PUT"])
+@jwt_required()
+def update_financial_record(record_id):
+    user = current_user()
+    if not user or not _is_executive_authorized(user):
+        return jsonify({"error": "Unauthorized"}), 403
+
+    record = DepartmentFinancialRecord.query.get(record_id)
+    if not record:
+        return jsonify({"error": "Financial record not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    old_dept_id = record.department_id
+
+    if "department_id" in data and data["department_id"]:
+        new_dept = Department.query.get(data["department_id"])
+        if not new_dept:
+            return jsonify({"error": "Department not found"}), 404
+        record.department_id = new_dept.id
+
+    if "record_type" in data and data["record_type"] is not None:
+        rt = str(data["record_type"]).strip().lower()
+        if rt not in ("revenue", "expense"):
+            return jsonify({"error": "Record type must be either 'revenue' or 'expense'"}), 400
+        record.record_type = rt
+
+    if "amount" in data and data["amount"] is not None:
+        try:
+            amt = float(data["amount"])
+        except (ValueError, TypeError):
+            return jsonify({"error": "Valid numeric amount is required"}), 400
+        if amt <= 0:
+            return jsonify({"error": "Amount must be greater than zero"}), 400
+        record.amount = round(amt, 2)
+
+    if "title" in data and data["title"] is not None:
+        title = str(data["title"]).strip()
+        if not title:
+            return jsonify({"error": "Description / Title is required"}), 400
+        record.title = title
+
+    if "category" in data and data["category"] is not None:
+        record.category = str(data["category"]).strip() or "General"
+
+    if "transaction_date" in data and data["transaction_date"] is not None:
+        record.transaction_date = str(data["transaction_date"]).strip()
+
+    if "notes" in data and data["notes"] is not None:
+        record.notes = str(data["notes"]).strip()
+
+    db.session.flush()
+    _recalculate_department_financials(record.department_id)
+    if old_dept_id and old_dept_id != record.department_id:
+        _recalculate_department_financials(old_dept_id)
+    db.session.commit()
+
+    dept = Department.query.get(record.department_id)
+    performer_name = getattr(user, "full_name", "") or getattr(user, "email", "Executive")
+    try:
+        audit = AuditLog(
+            action=f"Updated Department {record.record_type.capitalize()}",
+            entity_type="DepartmentFinancialRecord",
+            entity_id=record.id,
+            entity_name=dept.name if dept else "Department",
+            performed_by_id=user.id,
+            performed_by_name=performer_name,
+            details=f"Updated {record.record_type} to ${record.amount:,.2f} ({record.title})",
+        )
+        db.session.add(audit)
+        db.session.commit()
+    except Exception:
+        pass
+
+    res = record.to_dict()
+    res["department_name"] = dept.name if dept else "Unknown"
+    return jsonify({"message": "Transaction updated successfully.", "record": res}), 200
+
+
 @executive_performance_bp.route("/executive/financial-records/<record_id>", methods=["DELETE"])
 @jwt_required()
 def delete_financial_record(record_id):
@@ -810,19 +919,16 @@ def delete_financial_record(record_id):
     if not record:
         return jsonify({"error": "Financial record not found"}), 404
 
-    dept = Department.query.get(record.department_id)
-    if dept:
-        if record.record_type == "revenue":
-            current_rev = float(getattr(dept, "revenue_generated", 0.0) or 0.0)
-            dept.revenue_generated = max(0.0, round(current_rev - record.amount, 2))
-        else:
-            current_spend = float(getattr(dept, "actual_spend", 0.0) or 0.0)
-            dept.actual_spend = max(0.0, round(current_spend - record.amount, 2))
+    dept_id = record.department_id
+    dept = Department.query.get(dept_id)
 
     performer_name = getattr(user, "full_name", "") or getattr(user, "email", "Executive")
     details = f"Deleted {record.record_type} of ${record.amount:,.2f} ({record.title}) for {dept.name if dept else 'Department'}"
 
     db.session.delete(record)
+    db.session.flush()
+    if dept_id:
+        _recalculate_department_financials(dept_id)
     db.session.commit()
 
     try:

@@ -20,10 +20,10 @@ import { cn } from "@/lib/utils";
 // a Department Manager landing here only ever sees "Staff", never Branding
 // or Audit Log.
 const ALL_TABS = [
-  { key: "departments", label: "Departments", icon: Building2, roles: ["Super Administrator", "Administrator", "Director of Operations"] },
-  { key: "staff", label: "Staff", icon: Users, roles: ["Super Administrator", "Administrator", "Director of Operations", "Department Manager"] },
-  { key: "branding", label: "Company Branding", icon: Palette, roles: ["Super Administrator", "Administrator"] },
-  { key: "audit", label: "Audit Log", icon: ScrollText, roles: ["Super Administrator", "Administrator"] },
+  { key: "departments", label: "Departments", icon: Building2, roles: ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"] },
+  { key: "staff", label: "Staff", icon: Users, roles: ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations", "Department Manager"] },
+  { key: "branding", label: "Company Branding", icon: Palette, roles: ["Super Administrator", "Chief Executive Officer", "Administrator"] },
+  { key: "audit", label: "Audit Log", icon: ScrollText, roles: ["Super Administrator", "Chief Executive Officer", "Administrator"] },
 ];
 
 function BrandingSettings() {
@@ -187,6 +187,14 @@ export default function Settings() {
   const [activeTab, setActiveTab] = useState(
     visibleTabs.some((t) => t.key === requestedTab) ? requestedTab : visibleTabs[0]?.key
   );
+
+  useEffect(() => {
+    if (requestedTab && visibleTabs.some((t) => t.key === requestedTab)) {
+      setActiveTab(requestedTab);
+    } else if (!visibleTabs.some((t) => t.key === activeTab) && visibleTabs[0]?.key) {
+      setActiveTab(visibleTabs[0].key);
+    }
+  }, [requestedTab, role]);
 
   const selectTab = (key) => {
     setActiveTab(key);

@@ -24,7 +24,7 @@ export default function Announcements() {
   const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({ title: "", content: "", category: "General", file_url: "", file_name: "", pinned: false });
 
-  const isAdmin = ["Super Administrator", "Administrator", "Director of Operations"].includes(role);
+  const isAdmin = ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"].includes(role);
 
   const loadData = async () => {
     try {

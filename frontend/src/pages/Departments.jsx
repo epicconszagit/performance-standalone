@@ -37,12 +37,11 @@ export default function Departments() {
     description: "",
     manager_id: "",
     color: COLORS[0],
+    annual_budget_target: "",
     allocated_budget: "",
-    actual_spend: "",
     budget_currency: "USD",
     fiscal_year: "2026",
     contribution_type: "Operational Support",
-    revenue_generated: "",
     strategic_weight: 3,
     target_contribution_score: 85,
   });
@@ -81,12 +80,11 @@ export default function Departments() {
       description: "",
       manager_id: "",
       color: COLORS[0],
+      annual_budget_target: "",
       allocated_budget: "",
-      actual_spend: "",
       budget_currency: "USD",
       fiscal_year: "2026",
       contribution_type: "Operational Support",
-      revenue_generated: "",
       strategic_weight: 3,
       target_contribution_score: 85,
     });
@@ -102,12 +100,11 @@ export default function Departments() {
       description: dept.description || "",
       manager_id: dept.manager_id || "",
       color: dept.color || COLORS[0],
-      allocated_budget: (dept.annual_budget_target !== undefined && dept.annual_budget_target !== null && dept.annual_budget_target !== "") ? dept.annual_budget_target : (dept.allocated_budget !== undefined && dept.allocated_budget !== null ? dept.allocated_budget : ""),
-      actual_spend: dept.actual_spend !== undefined && dept.actual_spend !== null ? dept.actual_spend : "",
+      annual_budget_target: dept.annual_budget_target !== undefined && dept.annual_budget_target !== null ? dept.annual_budget_target : "",
+      allocated_budget: dept.allocated_budget !== undefined && dept.allocated_budget !== null ? dept.allocated_budget : "",
       budget_currency: dept.budget_currency || "USD",
       fiscal_year: dept.fiscal_year || "2026",
       contribution_type: dept.contribution_type || "Operational Support",
-      revenue_generated: dept.revenue_generated !== undefined && dept.revenue_generated !== null ? dept.revenue_generated : "",
       strategic_weight: dept.strategic_weight || 3,
       target_contribution_score: dept.target_contribution_score || 85,
     });
@@ -135,13 +132,11 @@ export default function Departments() {
       color: form.color,
       status: "active",
       ...(isExecutive ? {
-        annual_budget_target: form.allocated_budget === "" ? 0 : parseFloat(form.allocated_budget || 0),
+        annual_budget_target: form.annual_budget_target === "" ? 0 : parseFloat(form.annual_budget_target || 0),
         allocated_budget: form.allocated_budget === "" ? 0 : parseFloat(form.allocated_budget || 0),
-        actual_spend: form.actual_spend === "" ? 0 : parseFloat(form.actual_spend || 0),
         budget_currency: form.budget_currency || "USD",
         fiscal_year: form.fiscal_year || "2026",
         contribution_type: form.contribution_type || "Operational Support",
-        revenue_generated: form.revenue_generated === "" ? 0 : parseFloat(form.revenue_generated || 0),
         strategic_weight: parseInt(form.strategic_weight || 3),
         target_contribution_score: form.target_contribution_score === "" ? 85 : parseFloat(form.target_contribution_score || 85),
       } : {}),
@@ -752,7 +747,7 @@ export default function Departments() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <Label className="text-xs text-slate-700">Annual Revenue Target ($)</Label>
+                      <Label className="text-xs text-slate-700">Allocated Dept Budget ($)</Label>
                       <div className="relative mt-1">
                         <Input
                           type="number"
@@ -769,13 +764,13 @@ export default function Departments() {
                     </div>
 
                     <div>
-                      <Label className="text-xs text-slate-700">Actual Spend (YTD)</Label>
+                      <Label className="text-xs text-slate-700">Annual Revenue Target ($)</Label>
                       <div className="relative mt-1">
                         <Input
                           type="number"
                           step="0.01"
-                          value={form.actual_spend}
-                          onChange={(e) => setForm({ ...form, actual_spend: e.target.value })}
+                          value={form.annual_budget_target}
+                          onChange={(e) => setForm({ ...form, annual_budget_target: e.target.value })}
                           placeholder="0.00"
                           className="pl-7 text-sm font-medium"
                         />
@@ -824,40 +819,18 @@ export default function Departments() {
                     </div>
 
                     <div>
-                      {form.contribution_type === "Revenue Generating" ? (
-                        <div>
-                          <Label className="text-xs text-slate-700">Revenue Generated (YTD)</Label>
-                          <div className="relative mt-1">
-                            <Input
-                              type="number"
-                              step="0.01"
-                              value={form.revenue_generated}
-                              onChange={(e) => setForm({ ...form, revenue_generated: e.target.value })}
-                              placeholder="0.00"
-                              className="pl-7 text-sm font-medium"
-                            />
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">
-                              {form.budget_currency === "USD" || !form.budget_currency ? "$" : form.budget_currency === "EUR" ? "€" : form.budget_currency === "GBP" ? "£" : form.budget_currency === "ZAR" ? "R" : "$"}
-                            </span>
-                          </div>
-                          <p className="text-[10.5px] text-slate-400 mt-1">Used to compute contribution ROI and profit margins.</p>
-                        </div>
-                      ) : (
-                        <div>
-                          <Label className="text-xs text-slate-700">Strategic Priority Weight (1 to 5)</Label>
-                          <Select value={String(form.strategic_weight)} onValueChange={(v) => setForm({ ...form, strategic_weight: parseInt(v) })}>
-                            <SelectTrigger className="mt-1 text-xs"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="1">1 - Baseline Support</SelectItem>
-                              <SelectItem value="2">2 - Standard Operations</SelectItem>
-                              <SelectItem value="3">3 - High Strategic Value</SelectItem>
-                              <SelectItem value="4">4 - Mission Critical</SelectItem>
-                              <SelectItem value="5">5 - Enterprise Essential</SelectItem>
-                            </SelectContent>
-                          </Select>
-                          <p className="text-[10.5px] text-slate-400 mt-1">Impact factor applied to departmental task milestones.</p>
-                        </div>
-                      )}
+                      <Label className="text-xs text-slate-700">Strategic Priority Weight (1 to 5)</Label>
+                      <Select value={String(form.strategic_weight)} onValueChange={(v) => setForm({ ...form, strategic_weight: parseInt(v) })}>
+                        <SelectTrigger className="mt-1 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">1 - Baseline Support</SelectItem>
+                          <SelectItem value="2">2 - Standard Operations</SelectItem>
+                          <SelectItem value="3">3 - High Strategic Value</SelectItem>
+                          <SelectItem value="4">4 - Mission Critical</SelectItem>
+                          <SelectItem value="5">5 - Enterprise Essential</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="text-[10.5px] text-slate-400 mt-1">Expenses and inflows are managed in Executive Budget Tracker.</p>
                     </div>
                   </div>
 

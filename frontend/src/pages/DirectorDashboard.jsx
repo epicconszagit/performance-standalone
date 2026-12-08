@@ -1,60 +1,66 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useOutletContext } from "react-router-dom";
-import { BarChart3, TrendingUp, TrendingDown, Minus, Award, AlertTriangle, Building2, Users, CheckCircle2, Clock, FileText } from "lucide-react";
+import { BarChart3, TrendingUp, TrendingDown, Minus, Award, AlertTriangle, Building2, Users, CheckCircle2, Clock, FileText, Target } from "lucide-react";
 import { Task, Employee, Department, PerformanceOverview } from "@/api/entities";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import StatCard from "@/components/StatCard";
-import { calculatePerformance, getClassificationColor, isAdministratorRole } from "@/lib/performance";
+import TaskTargetModal from "@/components/tasks/TaskTargetModal";
+import { calculatePerformance, filterTasksByPeriod, getClassificationColor, isAdministratorRole, DEFAULT_MONTHLY_TASK_TARGET } from "@/lib/performance";
 import { useToast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
 
 export default function DirectorDashboard() {
-  const { performer } = useOutletContext();
   const { toast } = useToast();
   const [tasks, setTasks] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [period, setPeriod] = useState("monthly");
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [allTasks, emps, depts, perfOverview] = await Promise.all([
+        Task.list("-created_date", 500).catch(() => []),
+        Employee.list("-created_date", 300).catch(() => []),
+        Department.list("-created_date", 100).catch(() => []),
+        PerformanceOverview.get({ period }).catch(() => null),
+      ]);
+      setTasks((allTasks || []).filter((t) => !t.deleted));
+      setEmployees(emps || []);
+      setDepartments(depts || []);
+      setOverview(perfOverview);
+    } catch (e) {
+      toast({ title: "Error", description: "Failed to load data", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [period]);
 
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const [allTasks, emps, depts, perfOverview] = await Promise.all([
-          Task.list("-created_date", 500).catch(() => []),
-          Employee.list("-created_date", 300).catch(() => []),
-          Department.list("-created_date", 100).catch(() => []),
-          PerformanceOverview.get().catch(() => null),
-        ]);
-        if (!mounted) return;
-        setTasks((allTasks || []).filter((t) => !t.deleted));
-        setEmployees(emps || []);
-        setDepartments(depts || []);
-        setOverview(perfOverview);
-      } catch (e) {
-        toast({ title: "Error", description: "Failed to load data", variant: "destructive" });
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
-    return () => { mounted = false; };
-  }, []);
+    loadData();
+  }, [loadData]);
 
   if (loading) {
     return <div className="flex items-center justify-center h-96"><div className="w-8 h-8 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" /></div>;
   }
 
-  const companyPerf = overview?.company_perf || calculatePerformance(tasks);
-  // Exclude administrators who oversee operations and do not receive task assignments
+  const defaultMonthlyTarget = overview?.target_config?.default_monthly_target || DEFAULT_MONTHLY_TASK_TARGET;
+  const periodLabel = overview?.period?.label || "Current Month";
+  const periodFilteredTasks = filterTasksByPeriod(tasks, period);
   const activeEmployees = employees.filter((e) => e.status === "active" && !isAdministratorRole(e));
+  const companyTarget = overview?.target_config?.company_period_target || (Math.max(1, activeEmployees.length) * defaultMonthlyTarget);
+  const companyPerf = overview?.company_perf || calculatePerformance(periodFilteredTasks, companyTarget);
 
   const allPerfs = activeEmployees.map((emp) => {
     const backendPerf = overview?.employee_perfs?.[emp.id];
     if (backendPerf) {
       return { employee: emp, perf: backendPerf };
     }
-    const empTasks = tasks.filter((t) => (t.assigned_to_ids || []).includes(emp.id));
-    return { employee: emp, perf: calculatePerformance(empTasks) };
+    const empTasks = periodFilteredTasks.filter((t) => (t.assigned_to_ids || []).includes(emp.id));
+    return { employee: emp, perf: calculatePerformance(empTasks, emp.monthly_task_target || defaultMonthlyTarget) };
   });
 
   const avgScore = overview?.avg_score ?? (allPerfs.length > 0 ? Math.round(allPerfs.reduce((s, p) => s + p.perf.score, 0) / allPerfs.length) : 0);
@@ -88,11 +94,38 @@ export default function DirectorDashboard() {
       <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl p-6 lg:p-8 text-white relative overflow-hidden">
         <div className="absolute top-0 right-0 w-72 h-72 bg-amber-500/10 rounded-full -translate-y-1/2 translate-x-1/4 blur-3xl" />
         <div className="relative">
-          <div className="flex items-center gap-2 text-amber-400 text-sm font-medium uppercase tracking-wider">
-            <BarChart3 className="w-4 h-4" /> Director of Operations
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-amber-400 text-sm font-medium uppercase tracking-wider">
+                <BarChart3 className="w-4 h-4" /> Director of Operations
+              </div>
+              <h1 className="text-2xl lg:text-3xl font-heading font-bold mt-2">Strategic Operations Dashboard</h1>
+              <p className="text-slate-400 mt-2 text-sm max-w-2xl">
+                Target-benchmarked performance for {periodLabel} (Default target: {defaultMonthlyTarget} tasks/month per staff).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Select value={period} onValueChange={setPeriod}>
+                <SelectTrigger className="w-[130px] bg-white/10 border-white/20 text-white text-xs h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="monthly">This Month</SelectItem>
+                  <SelectItem value="quarterly">This Quarter</SelectItem>
+                  <SelectItem value="annual">This Year</SelectItem>
+                  <SelectItem value="all">All Time</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setTargetModalOpen(true)}
+                className="bg-white/10 border-white/20 text-white hover:bg-white/20 hover:text-white text-xs h-9"
+              >
+                <Target className="w-3.5 h-3.5 mr-1.5" /> Set Targets
+              </Button>
+            </div>
           </div>
-          <h1 className="text-2xl lg:text-3xl font-heading font-bold mt-2">Strategic Operations Dashboard</h1>
-          <p className="text-slate-400 mt-2 text-sm max-w-2xl">Company-wide operational performance, department rankings, and strategic insights.</p>
           <div className="flex items-center gap-4 mt-4">
             <div className="flex items-center gap-2">
               <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center">
@@ -155,7 +188,7 @@ export default function DirectorDashboard() {
                     <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                       <div className={cn("h-full rounded-full", dp.perf.score >= 80 ? "bg-emerald-500" : dp.perf.score >= 70 ? "bg-blue-500" : dp.perf.score >= 60 ? "bg-amber-500" : "bg-red-500")} style={{ width: `${dp.perf.score}%` }} />
                     </div>
-                    <p className="text-xs text-slate-400 mt-1">{dp.empCount} staff • {dp.perf.completed}/{dp.perf.assigned} tasks • {dp.perf.productivity}% productivity</p>
+                    <p className="text-xs text-slate-400 mt-1">{dp.empCount} staff • {dp.perf.completed}/{dp.perf.targetTasks || defaultMonthlyTarget} target tasks ({dp.perf.assigned} assigned)</p>
                   </div>
                   <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium border shrink-0", getClassificationColor(dp.perf.classification))}>{dp.perf.classification}</span>
                 </div>
@@ -255,6 +288,11 @@ export default function DirectorDashboard() {
           ))}
         </div>
       </div>
+      <TaskTargetModal
+        open={targetModalOpen}
+        onOpenChange={setTargetModalOpen}
+        onSaved={() => loadData()}
+      />
     </div>
   );
 }

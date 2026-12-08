@@ -38,7 +38,11 @@ export const Task = makeEntity("tasks");
 export const TaskFeedback = makeEntity("task-feedback");
 export const TodoItem = makeEntity("todo-items");
 export const PerformanceOverview = {
-  get: () => apiClient.get("/performance/overview"),
+  get: (params) => apiClient.get("/performance/overview", params),
+};
+export const TaskTargets = {
+  get: () => apiClient.get("/performance/task-targets"),
+  save: (data) => apiClient.post("/performance/task-targets", data),
 };
 export const ExecutivePerformance = {
   getOverview: () => apiClient.get("/executive/department-performance"),
@@ -47,8 +51,9 @@ export const ExecutivePerformance = {
   extractDepartmentalBudgets: (data) => apiClient.post("/executive/extract-departmental-budgets", data),
   updateBudget: (deptId, data) => apiClient.patch(`/executive/departments/${deptId}/budget`, data),
   updateTarget: (deptId, data) => apiClient.patch(`/executive/departments/${deptId}/target`, data),
-  listFinancialRecords: (params) => apiClient.get("/executive/financial-records", { params }),
+  listFinancialRecords: (params) => apiClient.get("/executive/financial-records", params),
   createFinancialRecord: (data) => apiClient.post("/executive/financial-records", data),
+  updateFinancialRecord: (recordId, data) => apiClient.patch(`/executive/financial-records/${recordId}`, data),
   deleteFinancialRecord: (recordId) => apiClient.delete(`/executive/financial-records/${recordId}`),
 };
 

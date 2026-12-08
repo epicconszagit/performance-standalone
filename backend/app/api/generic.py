@@ -166,11 +166,27 @@ def register_entity(
 
     def list_entity():
         query = model.query
+        table_cols = {c.name: c for c in model.__table__.columns}
         for key, value in request.args.items():
             if key in ("sort", "limit"):
                 continue
             if hasattr(model, key):
-                query = query.filter(getattr(model, key) == value)
+                col = table_cols.get(key)
+                filter_val = value
+                if col is not None:
+                    col_type = col.type.__class__.__name__
+                    if col_type == "Boolean" and isinstance(value, str):
+                        low = value.strip().lower()
+                        if low in ("true", "1", "yes"):
+                            filter_val = True
+                        elif low in ("false", "0", "no"):
+                            filter_val = False
+                    elif col_type == "Integer" and isinstance(value, str):
+                        try:
+                            filter_val = int(value)
+                        except ValueError:
+                            pass
+                query = query.filter(getattr(model, key) == filter_val)
 
         sort = request.args.get("sort")
         if sort:

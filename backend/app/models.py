@@ -91,6 +91,7 @@ class Employee(BaseModel):
     employee_id_code = db.Column(db.String(50))
     invited = db.Column(db.Boolean, default=False)
     invited_date = db.Column(db.DateTime)
+    monthly_task_target = db.Column(db.Integer, nullable=True)  # Optional per-employee monthly task target override
 
 
 class Department(BaseModel):
@@ -114,6 +115,7 @@ class Department(BaseModel):
     revenue_generated = db.Column(db.Float, default=0.0)
     strategic_weight = db.Column(db.Integer, default=3)  # 1 to 5 scale
     target_contribution_score = db.Column(db.Float, default=85.0)
+    monthly_task_target = db.Column(db.Integer, nullable=True)  # Optional per-staff monthly task target override for this department
 
 
 class Task(BaseModel):
@@ -285,6 +287,7 @@ class PerformanceReport(BaseModel):
     period_label = db.Column(db.String(100))
     tasks_assigned = db.Column(db.Integer, default=0)
     tasks_completed = db.Column(db.Integer, default=0)
+    task_target = db.Column(db.Integer, default=6)
     tasks_on_time = db.Column(db.Integer, default=0)
     tasks_late = db.Column(db.Integer, default=0)
     pending_tasks = db.Column(db.Integer, default=0)
@@ -375,6 +378,15 @@ class CompanyBudget(BaseModel):
     notes = db.Column(db.Text)
     budget_file_url = db.Column(db.String(500))
     budget_file_name = db.Column(db.String(255))
+    updated_by_id = db.Column(db.String(36))
+    updated_by_name = db.Column(db.String(255))
+
+
+class TaskTargetConfig(BaseModel):
+    __tablename__ = "task_target_configs"
+
+    default_monthly_target = db.Column(db.Integer, nullable=False, default=6)
+    notes = db.Column(db.Text)
     updated_by_id = db.Column(db.String(36))
     updated_by_name = db.Column(db.String(255))
 

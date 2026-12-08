@@ -5,9 +5,18 @@ from flask_jwt_extended import jwt_required
 from ..extensions import db
 from ..models import Employee, Meeting, Notification, AuditLog, Announcement
 from ..utils.email import send_email
-from .generic import current_user
+from .generic import current_user, _is_admin
 
 meetings_batch_bp = Blueprint("meetings_batch", __name__)
+
+
+def _can_admin_meetings(user):
+    if _is_admin(user):
+        return True
+    if not user:
+        return False
+    emp = Employee.query.filter((Employee.user_id == user.id) | (Employee.email == user.email)).first()
+    return bool(emp and emp.role == "Secretary")
 
 
 @meetings_batch_bp.route("/meetings/batch", methods=["POST"])
@@ -137,8 +146,8 @@ def adjust_meetings_schedule():
     - Sunday (6) -> Monday (+1 day)
     """
     user = current_user()
-    if not user:
-        return jsonify({"error": "forbidden"}), 403
+    if not _can_admin_meetings(user):
+        return jsonify({"error": "Only administrators or secretaries can adjust company meeting schedules."}), 403
 
     meetings = Meeting.query.all()
     adjusted = []
@@ -200,8 +209,8 @@ def adjust_meetings_schedule():
 def notify_schedule_update():
     """Broadcasts a notification to staff informing them of the Monday, Wednesday, Friday meeting schedule."""
     user = current_user()
-    if not user:
-        return jsonify({"error": "forbidden"}), 403
+    if not _can_admin_meetings(user):
+        return jsonify({"error": "Only administrators or secretaries can adjust company meeting schedules."}), 403
 
     data = request.get_json(silent=True) or {}
     custom_title = data.get("title") or "Meeting Schedule Update: Monday, Wednesday & Friday"

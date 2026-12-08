@@ -135,6 +135,7 @@ export default function Notifications() {
       setNotifications((prev) =>
         prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
       );
+      window.dispatchEvent(new CustomEvent("notifications-updated"));
     } catch (e) {
       toast({ title: "Error", description: "Could not mark as read", variant: "destructive" });
     }
@@ -154,6 +155,7 @@ export default function Notifications() {
         await Notification.update(n.id, { read: true });
       } catch (e) { }
     }
+    window.dispatchEvent(new CustomEvent("notifications-updated"));
     toast({ title: "Done", description: "All your notifications marked as read" });
   };
 
@@ -171,6 +173,7 @@ export default function Notifications() {
         await Notification.update(n.id, { read: true });
       } catch (e) { }
     }
+    window.dispatchEvent(new CustomEvent("notifications-updated"));
     toast({ title: "Done", description: "Other notifications marked as read" });
   };
 
@@ -179,6 +182,7 @@ export default function Notifications() {
     try {
       await Notification.delete(notif.id);
       setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+      window.dispatchEvent(new CustomEvent("notifications-updated"));
       toast({ title: "Deleted", description: "Notification removed" });
     } catch (e) {
       toast({ title: "Error", description: "Could not delete notification", variant: "destructive" });
@@ -192,6 +196,7 @@ export default function Notifications() {
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
         );
+        window.dispatchEvent(new CustomEvent("notifications-updated"));
       } catch (e) { }
     }
     if (notif.link) {

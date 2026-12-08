@@ -41,6 +41,8 @@ def create_app(config_class=Config):
                 emp_cols = [c["name"] for c in inspector.get_columns("employees")]
                 if "department_ids" not in emp_cols:
                     db.session.execute(text("ALTER TABLE employees ADD COLUMN department_ids JSON"))
+                if "monthly_task_target" not in emp_cols:
+                    db.session.execute(text("ALTER TABLE employees ADD COLUMN monthly_task_target INTEGER"))
                 db.session.commit()
             if "departments" in tables:
                 dept_cols = [c["name"] for c in inspector.get_columns("departments")]
@@ -62,6 +64,13 @@ def create_app(config_class=Config):
                     db.session.execute(text("ALTER TABLE departments ADD COLUMN strategic_weight INTEGER DEFAULT 3"))
                 if "target_contribution_score" not in dept_cols:
                     db.session.execute(text("ALTER TABLE departments ADD COLUMN target_contribution_score FLOAT DEFAULT 85.0"))
+                if "monthly_task_target" not in dept_cols:
+                    db.session.execute(text("ALTER TABLE departments ADD COLUMN monthly_task_target INTEGER"))
+                db.session.commit()
+            if "performance_reports" in tables:
+                pr_cols = [c["name"] for c in inspector.get_columns("performance_reports")]
+                if "task_target" not in pr_cols:
+                    db.session.execute(text("ALTER TABLE performance_reports ADD COLUMN task_target INTEGER DEFAULT 6"))
                 db.session.commit()
             if "todo_items" not in tables:
                 from .models import TodoItem
@@ -78,6 +87,9 @@ def create_app(config_class=Config):
             if "company_budgets" not in tables:
                 from .models import CompanyBudget
                 CompanyBudget.__table__.create(db.engine, checkfirst=True)
+            if "task_target_configs" not in tables:
+                from .models import TaskTargetConfig
+                TaskTargetConfig.__table__.create(db.engine, checkfirst=True)
         except Exception as e:
             app.logger.warning("Database self-healing notice: %s", e)
 

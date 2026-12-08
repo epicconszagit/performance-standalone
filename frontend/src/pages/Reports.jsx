@@ -35,7 +35,7 @@ export default function Reports() {
     submitted_to_ids: [],
   });
 
-  const isAdmin = ["Super Administrator", "Administrator", "Director of Operations"].includes(role);
+  const isAdmin = ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"].includes(role);
 
   const loadFeedbackCounts = async () => {
     try {

@@ -17,6 +17,7 @@ export default function MeetingMinutes() {
   const { toast } = useToast();
   const [minutes, setMinutes] = useState([]);
   const [meetings, setMeetings] = useState([]);
+  const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
@@ -24,17 +25,19 @@ export default function MeetingMinutes() {
   const [form, setForm] = useState({ meeting_id: "", content: "", file_url: "", file_name: "", status: "Draft" });
 
   const isSecretary = role === "Secretary";
-  const isAdmin = ["Super Administrator", "Administrator", "Director of Operations"].includes(role);
+  const isAdmin = ["Super Administrator", "Chief Executive Officer", "Administrator", "Director of Operations"].includes(role);
   const canManage = isSecretary || isAdmin;
 
   const loadData = async () => {
     try {
-      const [mins, mts] = await Promise.all([
+      const [mins, mts, emps] = await Promise.all([
         MeetingMinutesEntity.list("-uploaded_date", 300),
         Meeting.list("-date", 200),
+        Employee.list("-created_date", 300).catch(() => []),
       ]);
       setMinutes(mins || []);
       setMeetings(mts || []);
+      setEmployees(emps || []);
     } catch (e) {
       toast({ title: "Error", description: "Failed to load meeting minutes", variant: "destructive" });
     } finally {
@@ -115,11 +118,12 @@ export default function MeetingMinutes() {
       });
       await logAudit("Uploaded Minutes", "MeetingMinutes", created.id, meeting?.title || "", performer, "Document upload");
 
-      // Notify meeting attendees
+      // Notify meeting attendees (resolve actual User ID for in-app notification delivery)
       for (const empId of (meeting?.attendee_ids || [])) {
         if (empId === employee?.id) continue;
+        const attEmp = employees.find((e) => e.id === empId);
         createNotification(
-          empId,
+          attEmp?.user_id || empId,
           empId,
           "Meeting Minutes Uploaded",
           `Minutes for "${meeting?.title || "meeting"}" have been uploaded`,
